@@ -33,6 +33,7 @@
 #include "storage/checksum.h"
 #include "storage/checksum_impl.h"
 #include "decode.h"
+#include "pfd_compat.h"
 #include <inttypes.h>
 
 /*
@@ -145,7 +146,9 @@ static void FormatItemBlock(char *buffer,
 static void FormatItem(char *buffer,
 		unsigned int numBytes,
 		unsigned int startIndex,
-		unsigned int formatAs);
+		unsigned int formatAs,
+		Page page,
+		bool isToast);
 static void FormatSpecial(char *buffer);
 static void FormatControl(char *buffer);
 static void FormatBinary(char *buffer,
@@ -1539,7 +1542,8 @@ FormatItemBlock(char *buffer,
 				/* If the user requests that the items be interpreted as
 				 * heap or index items... */
 				if (itemOptions & ITEM_DETAIL)
-					FormatItem(buffer, itemSize, itemOffset, formatAs);
+					FormatItem(buffer, itemSize, itemOffset, formatAs,
+							   page, isToast);
 
 				/* Dump the items contents in hex and ascii */
 				if (blockOptions & BLOCK_FORMAT)
@@ -1547,7 +1551,7 @@ FormatItemBlock(char *buffer,
 
 				/* Check if tuple was deleted */
 				tuple_header = (HeapTupleHeader) (&buffer[itemOffset]);
-				xmax = HeapTupleHeaderGetRawXmax(tuple_header);
+				xmax = PFD_HeapTupleHeaderGetRawXmax(page, tuple_header, isToast);
 				if ((blockOptions & BLOCK_IGNORE_OLD) && (xmax != 0))
 				{
 					if (!isToast || verbose)
@@ -1596,7 +1600,7 @@ FormatItemBlock(char *buffer,
  * section and/or the user has hinted */
 static void
 FormatItem(char *buffer, unsigned int numBytes, unsigned int startIndex,
-		   unsigned int formatAs)
+		   unsigned int formatAs, Page page, bool isToast)
 {
 	static const char *const spgist_tupstates[4] = {
 		"LIVE",
@@ -1776,8 +1780,8 @@ FormatItem(char *buffer, unsigned int numBytes, unsigned int startIndex,
 			localBitOffset = offsetof(HeapTupleHeaderData, t_bits);
 
 			printf("  XMIN: %u  XMAX: %u  CID|XVAC: %u",
-				   HeapTupleHeaderGetXmin(htup),
-				   HeapTupleHeaderGetRawXmax(htup),
+				   PFD_HeapTupleHeaderGetXmin(page, htup, isToast),
+				   PFD_HeapTupleHeaderGetRawXmax(page, htup, isToast),
 				   HeapTupleHeaderGetRawCommandId(htup));
 
 #if PG_VERSION_NUM < 120000
@@ -2269,10 +2273,10 @@ FormatControl(char *buffer)
 #if PG_VERSION_NUM < 120000
 			   checkPoint->nextXidEpoch, checkPoint->nextXid,
 #elif PG_VERSION_NUM < 140000
-			   EpochFromFullTransactionId(checkPoint->nextFullXid),
+			   PFD_EpochFromFullTransactionId(checkPoint->nextFullXid),
 			   XidFromFullTransactionId(checkPoint->nextFullXid),
 #else
-			   EpochFromFullTransactionId(checkPoint->nextXid),
+			   PFD_EpochFromFullTransactionId(checkPoint->nextXid),
 			   XidFromFullTransactionId(checkPoint->nextXid),
 #endif
 			   checkPoint->nextOid,
