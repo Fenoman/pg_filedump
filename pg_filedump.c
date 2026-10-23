@@ -793,6 +793,22 @@ GetSpecialSectionType(char *buffer, Page page)
 			}
 			else
 				rc = SPEC_SECT_ERROR_UNKNOWN;
+
+#ifdef MaxShortTransactionId
+			/* With 64-bit xids, heap and toast pages have special sections
+			 * of the btree and GIN size, so check their items. */
+			if (bytesToFormat == blockSize)
+			{
+				if (rc == SPEC_SECT_INDEX_BTREE &&
+					specialSize == MAXALIGN(sizeof(HeapPageSpecialData)) &&
+					pfd_PageIsHeap(page))
+					rc = SPEC_SECT_HEAP_XID_BASE;
+				else if (rc == SPEC_SECT_INDEX_GIN &&
+						 specialSize == MAXALIGN(sizeof(ToastPageSpecialData)) &&
+						 pfd_PageIsToast(page))
+					rc = SPEC_SECT_TOAST_XID_BASE;
+			}
+#endif
 		}
 	}
 	else
@@ -2112,6 +2128,31 @@ FormatSpecial(char *buffer)
 					   spgistSection->nPlaceholder);
 			}
 			break;
+
+#ifdef MaxShortTransactionId
+			/* Heap page section with 64-bit xid bases */
+		case SPEC_SECT_HEAP_XID_BASE:
+			{
+				HeapPageSpecial heapSection = (HeapPageSpecial) (buffer + specialOffset);
+
+				printf(" Heap XID Base Section:\n"
+					   "  XID Base: " UINT64_FORMAT "  Multi Base: " UINT64_FORMAT "\n\n",
+					   (uint64) heapSection->pd_xid_base,
+					   (uint64) heapSection->pd_multi_base);
+			}
+			break;
+
+			/* Toast page section with 64-bit xid base */
+		case SPEC_SECT_TOAST_XID_BASE:
+			{
+				ToastPageSpecial toastSection = (ToastPageSpecial) (buffer + specialOffset);
+
+				printf(" TOAST XID Base Section:\n"
+					   "  XID Base: " UINT64_FORMAT "\n\n",
+					   (uint64) toastSection->pd_xid_base);
+			}
+			break;
+#endif
 
 			/* No idea what type of special section this is */
 		default:

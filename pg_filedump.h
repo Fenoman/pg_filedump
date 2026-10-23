@@ -105,6 +105,8 @@ typedef enum specialSectionTypes
 	SPEC_SECT_INDEX_GIST,		/* GIST index info in special section */
 	SPEC_SECT_INDEX_GIN,		/* GIN index info in special section */
 	SPEC_SECT_INDEX_SPGIST,		/* SP - GIST index info in special section */
+	SPEC_SECT_HEAP_XID_BASE,	/* Heap xid and multixact bases (64-bit xids) */
+	SPEC_SECT_TOAST_XID_BASE,	/* Toast xid base (64-bit xids) */
 	SPEC_SECT_ERROR_UNKNOWN,	/* Unknown error */
 	SPEC_SECT_ERROR_BOUNDARY	/* Boundary error */
 }			specialSectionTypes;

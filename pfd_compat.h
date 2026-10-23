@@ -3,7 +3,7 @@
  *
  * Provides unified macros for heap tuple xmin/xmax access and
  * FullTransactionId output across standard PostgreSQL and distributions
- * with 64-bit transaction IDs.
+ * with 64-bit transaction IDs, and heap/toast page detection for the latter.
  *
  * Detection is compile-time via preprocessor feature checks -
  * no distribution-specific conditionals.
@@ -13,7 +13,9 @@
 #define PFD_COMPAT_H
 
 #include "postgres.h"
+#include "access/ginblock.h"
 #include "access/htup_details.h"
+#include "access/nbtree.h"
 #include "storage/bufpage.h"
 
 /*
@@ -105,6 +107,92 @@ pfd_HeapTupleHeaderGetRawXmax(Page page, HeapTupleHeader htup)
 	pfd_HeapTupleHeaderGetXmin((page), (htup))
 #define PFD_HeapTupleHeaderGetRawXmax(page, htup) \
 	pfd_HeapTupleHeaderGetRawXmax((page), (htup))
+
+/*
+ * Heap and toast page detection for 64-bit xids.
+ *
+ * The heap special area has the size of the btree one, and the toast special
+ * area the size of the GIN one, so the size check takes heap pages for btree
+ * pages and toast pages for GIN pages.  Such a page is a heap or toast page
+ * when all its normal items are heap tuples, each with t_hoff matching its
+ * attribute count and null bitmap.  A page without normal items is one unless
+ * its special area holds valid index flags: an empty btree page is a meta,
+ * deleted or half-dead page or a leaf at level 0, and an empty GIN page always
+ * has flags set.  On heap and toast pages these bytes hold bits 32-47 of the
+ * multixact base and bits 48-63 of the xid base.
+ */
+
+/* Number of normal items, or -1 when one of them is not a heap tuple */
+static inline int
+pfd_CountHeapTuples(Page page)
+{
+	PageHeader	header = (PageHeader) page;
+	OffsetNumber maxOffset;
+	OffsetNumber offset;
+	int			count = 0;
+
+	if (header->pd_lower < SizeOfPageHeaderData ||
+		header->pd_lower > header->pd_upper ||
+		header->pd_upper > header->pd_special ||
+		header->pd_special > BLCKSZ)
+		return -1;
+
+	maxOffset = PageGetMaxOffsetNumber(page);
+	for (offset = FirstOffsetNumber; offset <= maxOffset; offset++)
+	{
+		ItemId		itemId = PageGetItemId(page, offset);
+		HeapTupleHeader htup;
+		int			bitmapLen = 0;
+
+		if (!ItemIdIsNormal(itemId))
+			continue;
+
+		if (ItemIdGetLength(itemId) < SizeofHeapTupleHeader ||
+			ItemIdGetOffset(itemId) < header->pd_upper ||
+			ItemIdGetOffset(itemId) + ItemIdGetLength(itemId) > header->pd_special)
+			return -1;
+
+		htup = (HeapTupleHeader) ((char *) page + ItemIdGetOffset(itemId));
+		if (htup->t_infomask & HEAP_HASNULL)
+			bitmapLen = BITMAPLEN(HeapTupleHeaderGetNatts(htup));
+		if (htup->t_hoff != MAXALIGN(SizeofHeapTupleHeader + bitmapLen) ||
+			htup->t_hoff > ItemIdGetLength(itemId))
+			return -1;
+
+		count++;
+	}
+
+	return count;
+}
+
+/* For a page whose special area has the btree size */
+static inline bool
+pfd_PageIsHeap(Page page)
+{
+	int			count = pfd_CountHeapTuples(page);
+	BTPageOpaque btpo;
+
+	if (count != 0)
+		return count > 0;
+
+	btpo = (BTPageOpaque) ((char *) page + ((PageHeader) page)->pd_special);
+	if (btpo->btpo_flags & (BTP_META | BTP_DELETED | BTP_HALF_DEAD))
+		return false;
+
+	return !((btpo->btpo_flags & BTP_LEAF) && btpo->btpo_level == 0);
+}
+
+/* For a page whose special area has the GIN size */
+static inline bool
+pfd_PageIsToast(Page page)
+{
+	int			count = pfd_CountHeapTuples(page);
+
+	if (count != 0)
+		return count > 0;
+
+	return GinPageGetOpaque(page)->flags == 0;
+}
 
 #endif /* MaxShortTransactionId */
 
