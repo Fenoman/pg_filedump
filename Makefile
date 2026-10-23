@@ -12,8 +12,13 @@ include $(PGXS)
 PATH += :$(srcdir):$(shell $(PG_CONFIG) --bindir)
 
 # avoid linking against all libs that the server links against (xml, selinux, ...)
+# libpgcommon calls gettext when the server is built with NLS and libintl is
+# not part of libc (macOS, musl)
+ifneq ($(findstring -lintl,$(LIBS)),)
+       LIBINTL = -lintl
+endif
 ifneq ($(findstring -llz4,$(LIBS)),)
-       LIBS = -L$(pkglibdir) -lpgcommon -lpgport -llz4
+       LIBS = -L$(pkglibdir) -lpgcommon -lpgport $(LIBINTL) -llz4
 else
-       LIBS = -L$(pkglibdir) -lpgcommon -lpgport
+       LIBS = -L$(pkglibdir) -lpgcommon -lpgport $(LIBINTL)
 endif
