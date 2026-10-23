@@ -147,8 +147,7 @@ static void FormatItem(char *buffer,
 		unsigned int numBytes,
 		unsigned int startIndex,
 		unsigned int formatAs,
-		Page page,
-		bool isToast);
+		Page page);
 static void FormatSpecial(char *buffer);
 static void FormatControl(char *buffer);
 static void FormatBinary(char *buffer,
@@ -1559,8 +1558,7 @@ FormatItemBlock(char *buffer,
 				/* If the user requests that the items be interpreted as
 				 * heap or index items... */
 				if (itemOptions & ITEM_DETAIL)
-					FormatItem(buffer, itemSize, itemOffset, formatAs,
-							   page, isToast);
+					FormatItem(buffer, itemSize, itemOffset, formatAs, page);
 
 				/* Dump the items contents in hex and ascii */
 				if (blockOptions & BLOCK_FORMAT)
@@ -1568,13 +1566,13 @@ FormatItemBlock(char *buffer,
 
 				/* Check if tuple was deleted */
 				tuple_header = (HeapTupleHeader) (&buffer[itemOffset]);
-				xmax = PFD_HeapTupleHeaderGetRawXmax(page, tuple_header, isToast);
+				xmax = PFD_HeapTupleHeaderGetRawXmax(page, tuple_header);
 				if ((blockOptions & BLOCK_IGNORE_OLD) && (xmax != 0))
 				{
 					if (!isToast || verbose)
-						printf("%stuple was removed by transaction #%d\n",
+						printf("%stuple was removed by transaction #" UINT64_FORMAT "\n",
 								indent,
-								xmax);
+								(uint64) xmax);
 				}
 				else if (isToast)
 				{
@@ -1617,7 +1615,7 @@ FormatItemBlock(char *buffer,
  * section and/or the user has hinted */
 static void
 FormatItem(char *buffer, unsigned int numBytes, unsigned int startIndex,
-		   unsigned int formatAs, Page page, bool isToast)
+		   unsigned int formatAs, Page page)
 {
 	static const char *const spgist_tupstates[4] = {
 		"LIVE",
@@ -1806,9 +1804,9 @@ FormatItem(char *buffer, unsigned int numBytes, unsigned int startIndex,
 			localHoff = htup->t_hoff;
 			localBitOffset = offsetof(HeapTupleHeaderData, t_bits);
 
-			printf("  XMIN: %u  XMAX: %u  CID|XVAC: %u",
-				   PFD_HeapTupleHeaderGetXmin(page, htup, isToast),
-				   PFD_HeapTupleHeaderGetRawXmax(page, htup, isToast),
+			printf("  XMIN: " UINT64_FORMAT "  XMAX: " UINT64_FORMAT "  CID|XVAC: %u",
+				   (uint64) PFD_HeapTupleHeaderGetXmin(page, htup),
+				   (uint64) PFD_HeapTupleHeaderGetRawXmax(page, htup),
 				   HeapTupleHeaderGetRawCommandId(htup));
 
 #if PG_VERSION_NUM < 120000
@@ -2277,9 +2275,13 @@ FormatControl(char *buffer)
 #endif
 			   "  Last Checkpoint Record Redo: Log File (%u) Offset (0x%08x)\n"
 			   "             |-    TimeLineID: %u\n"
+#if PG_VERSION_NUM < 120000
 			   "             |-      Next XID: %u/%u\n"
+#else
+			   "             |-      Next XID: " PFD_FULL_XID_FORMAT "\n"
+#endif
 			   "             |-      Next OID: %u\n"
-			   "             |-    Next Multi: %u\n"
+			   "             |-    Next Multi: " UINT64_FORMAT "\n"
 			   "             |- Next MultiOff: " UINT64_FORMAT "\n"
 			   "             |-          Time: %s"
 			   "       Minimum Recovery Point: Log File (%u) Offset (0x%08x)\n"
@@ -2310,14 +2312,12 @@ FormatControl(char *buffer)
 #if PG_VERSION_NUM < 120000
 			   checkPoint->nextXidEpoch, checkPoint->nextXid,
 #elif PG_VERSION_NUM < 140000
-			   PFD_EpochFromFullTransactionId(checkPoint->nextFullXid),
-			   XidFromFullTransactionId(checkPoint->nextFullXid),
+			   PFD_FULL_XID_ARGS(checkPoint->nextFullXid),
 #else
-			   PFD_EpochFromFullTransactionId(checkPoint->nextXid),
-			   XidFromFullTransactionId(checkPoint->nextXid),
+			   PFD_FULL_XID_ARGS(checkPoint->nextXid),
 #endif
 			   checkPoint->nextOid,
-			   checkPoint->nextMulti, (uint64) checkPoint->nextMultiOffset,
+			   (uint64) checkPoint->nextMulti, (uint64) checkPoint->nextMultiOffset,
 			   ctime(&cp_time),
 			   (uint32) (controlData->minRecoveryPoint >> 32), (uint32) controlData->minRecoveryPoint,
 			   controlData->maxAlign,
